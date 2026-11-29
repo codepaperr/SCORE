@@ -1,0 +1,22 @@
+Self-prediction on the training batches
+steps    blind spots among failures   balanced accuracy
+ 1-10      12.2%                       77.9%
+11-20       2.9%                       91.8%
+21-40       2.7%                       94.7%
+41-60       3.1%                       94.0%
+
+Running blind-spot rate and blind spots
+steps    running rate   multiplier   blind spots/step   failures/step
+ 1-5     0.142          1.14            78                407
+ 6-10    0.071          1.07            22                417
+11-20    0.035          1.04            12                410
+21-40    0.026          1.03            11                416
+41-60    0.033          1.03            13                423
+
+Problems with failures that hold both a blind spot and a known failure in the same step: 9.7%
+
+Self-evaluation prompts truncated at 512 tokens
+programs that pass 75.7%   programs that fail 76.6%   all 76.5%
+
+Time per training step (one H200 GPU, 16 CPU cores)
+whole step 1576 s   self-evaluation pass 7.5 s (0.48%)   not hidden by the sandbox 0.37 s (0.02%)

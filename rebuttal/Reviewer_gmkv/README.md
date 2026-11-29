@@ -1,9 +1,10 @@
 # Reviewer gmkv
 
-| Point | Add-on | Files |
-| --- | --- | --- |
-| W1. Small, repeatedly visited training set | E3 and E4: SCORE and SDPO trained on 737 older LiveCodeBench problems that share no problem with the test set (each problem seen about 5 times, not 30) | `E3_temporal_score/`, `E4_temporal_sdpo/` |
-| W1. Is the weighting close to uniform when most failures are blind spots? | E3: blind-spot rate, weights and multipliers over training on the larger set | `E3_temporal_score/dynamics.txt` |
-| W3. Training dynamics in the main setting | E1: blind-spot rate and counts over the 120 steps of the 1.7B thinking-mode run | `E1_v6_score/dynamics.txt` |
+All files are in `../main_setting_log/`; `summary.txt` holds the tables, and
+`python rebuttal/summarize_main_setting.py` regenerates them.
 
-See `../README.md` for the commands.
+| Point | Number in the response | Where |
+| --- | --- | --- |
+| W1 | 19% of the failures are blind spots in the first five steps, about 3% after step 20 | `summary.txt`, second table (blind spots per step / failures per step) |
+| W3 | Table A: blind spots among failures and balanced accuracy of the self-prediction over training | `summary.txt`, first table |
+| W4 | Table B: time per training step, self-evaluation pass, and the part not hidden by the sandbox | `summary.txt`, last line; `timing.csv` |

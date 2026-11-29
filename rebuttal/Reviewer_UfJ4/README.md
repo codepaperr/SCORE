@@ -1,10 +1,11 @@
 # Reviewer UfJ4
 
-| Point | Add-on | Files |
-| --- | --- | --- |
-| W2. k/N-weighting baseline | E2: failures weighted by the group success rate k/N, without self-prediction, compared with E1 | `E2_v6_score_kn/`, `E1_v6_score/` |
-| W2. Larger training set | E3 and E4: SCORE and SDPO trained on 737 older LiveCodeBench problems that share no problem with the test set | `E3_temporal_score/`, `E4_temporal_sdpo/` |
-| W3. Running rate b~ and number of blind-spot samples over training for the main setting | E1: per-step log and its summary | `E1_v6_score/dynamics.txt`, `E1_v6_score/score_dynamics.jsonl` |
-| C2. Truncation of the 512-token diagnosis prompt | E1: truncation rate for passing and for failing rollouts | `E1_v6_score/dynamics.txt` |
+All files are in `../main_setting_log/`; `summary.txt` holds the tables, and
+`python rebuttal/summarize_main_setting.py` regenerates them.
 
-See `../README.md` for the commands.
+| Point | Number in the response | Where |
+| --- | --- | --- |
+| W1 | self-evaluation pass = 0.48% of a training step on the second cluster | `summary.txt`, last line; `timing.csv` |
+| W3 | Table A: running blind-spot rate, multiplier, blind spots and failures per step | `summary.txt`, second table; `blind_rate_before`, `n_blind`, `n_fail` in `score_dynamics.jsonl` |
+| C2 | 76.5% of the self-evaluation prompts are truncated at 512 tokens (75.7% passing, 76.6% failing) | `summary.txt`; `trunc_pass` / `trunc_fail` in `score_dynamics.jsonl` |
+| C3 | maximum generation length 8192 tokens (`data.max_response_length` in `verl/trainer/config/score.yaml`) | config file |

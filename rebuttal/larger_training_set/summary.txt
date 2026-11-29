@@ -1,0 +1,6 @@
+LCB-v6, 131 problems (not in the 737 training problems), all tests, 8 samples per problem, seed 10
+
+model                             pass@1  pass@4  correct/samples
+Base model (no training)           19.37   25.95         203/1048
+SDPO, 737 problems, step 60        22.04   29.01         231/1048
+SCORE, 737 problems, step 60       21.76   28.24         228/1048

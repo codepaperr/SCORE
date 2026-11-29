@@ -26,7 +26,17 @@ from concurrent.futures import ThreadPoolExecutor
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
-from verl.trainer.ppo.score_utils import ERR_PASS, build_diagnosis_messages, parse_diagnosis, strip_thinking  # noqa: E402
+if "--stage" in sys.argv and sys.argv[sys.argv.index("--stage") + 1] == "score":
+    import re as _re
+
+    ERR_PASS = 0
+
+    def strip_thinking(text):  # same as verl.trainer.ppo.score_utils.strip_thinking, without importing verl
+        if "</think>" in text:
+            text = text.split("</think>")[-1]
+        return _re.sub(r"<think>.*", "", text, flags=_re.DOTALL).strip()
+else:
+    from verl.trainer.ppo.score_utils import ERR_PASS, build_diagnosis_messages, parse_diagnosis, strip_thinking  # noqa: E402
 
 SAMPLING = dict(temperature=0.6, top_p=0.95, max_tokens=8192)
 DIAG_SAMPLING = dict(temperature=0.1, top_p=0.95, max_tokens=64)  # same as the training diagnosis pass
@@ -106,17 +116,48 @@ def load_problems(benchmark: str, data: str) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- execution
+_SANDBOX_CODE = None
+
+
+def _sandbox_one(job):
+    """One sample in a worker process (module level so that it can be pickled)."""
+    # Load the sandbox module by file path. Importing it through the `verl` package pulls in ray and
+    # torch; the sandbox caps the address space of each test process at 1 GB, and a process forked
+    # from such a heavy worker is already above that cap, so every test dies with MemoryError.
+    global _SANDBOX_CODE
+    if _SANDBOX_CODE is None:
+        # SANDBOX_MOD_DIR holds score_sandbox_code.py (a link to feedback/code.py), so that the test
+        # processes, which are started with "spawn", can import the module by name.
+        mod_dir = os.environ.get("SANDBOX_MOD_DIR") or os.path.join(REPO, "verl", "utils", "reward_score", "feedback")
+        if mod_dir not in sys.path:
+            sys.path.insert(0, mod_dir)
+        import importlib
+        _SANDBOX_CODE = importlib.import_module("score_sandbox_code" if os.environ.get("SANDBOX_MOD_DIR") else "code")
+
+    text, ground_truth = job
+    r = _SANDBOX_CODE.compute_score(text, ground_truth, {"split": "test"}, sparse_rewards=True, max_test_cases=None)
+    return r["score"] == 1.0, int(r["error_type"])
+
+
 def run_sandbox(probs, samples, workers):
-    """(passed, error_type) per sample via the training reward function (10 s per test)."""
-    from verl.utils.reward_score.feedback import compute_score
+    """(passed, error_type) per sample via the training reward function (10 s per test).
 
-    def one(job):
-        p_idx, text = job
-        r = compute_score("code", text, probs[p_idx]["ground_truth"], {"split": "test"})
-        return r["score"] == 1.0, int(r["error_type"])
+    The sandbox forks one process per test. Forking from several threads of the process that also
+    hosts the vLLM client fails with recent filelock versions ("os.fork is unsafe while filelock is
+    changing descriptor ownership"), so the samples are scored in separate single-threaded worker
+    processes instead of a thread pool.
+    """
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
 
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        return list(ex.map(one, samples))
+    jobs = [(text, probs[p_idx]["ground_truth"]) for p_idx, text in samples]
+    out = []
+    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as ex:
+        for k, r in enumerate(ex.map(_sandbox_one, jobs, chunksize=1), 1):
+            out.append(r)
+            if k % 100 == 0 or k == len(jobs):
+                print(f"sandbox {k}/{len(jobs)} passed so far {sum(x[0] for x in out)}", flush=True)
+    return out
 
 
 def run_evalplus(probs, samples, out_path):
@@ -189,7 +230,31 @@ def main():
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--gpu_memory_utilization", type=float, default=0.85)
     ap.add_argument("--output", required=True)
+    ap.add_argument("--stage", default="all", choices=["all", "gen", "score"],
+                    help="gen: generate and save the samples (GPU). score: run the sandbox on saved samples (CPU only, "
+                         "pass@1 and pass@4, no self-prediction). all: the paper's full protocol in one process.")
     args = ap.parse_args()
+    samples_file = args.output + ".samples.json"
+    if args.stage == "score":
+        probs = load_problems(args.benchmark, args.data)
+        samples = [tuple(s) for s in json.load(open(samples_file))]
+        verdicts = run_sandbox(probs, samples, args.workers)
+        by_prob = {}
+        for (p_idx, _), (passed, _err) in zip(samples, verdicts, strict=True):
+            by_prob.setdefault(p_idx, []).append(bool(passed))
+        n = len(samples) // len(by_prob)
+        metrics = {
+            "pass@1": 100 * sum(sum(v) / len(v) for v in by_prob.values()) / len(by_prob),
+            "pass@4": 100 * sum(solved_within(v, 4) for v in by_prob.values()) / len(by_prob),
+            "n_correct": sum(sum(v) for v in by_prob.values()), "n_samples": len(samples),
+            "n_problems": len(by_prob), "n": n,
+            "empty_solution": 100 * sum(1 for _, text in samples if not strip_thinking(text)) / len(samples),
+        }
+        print(json.dumps({"model": args.model, "benchmark": args.benchmark, **metrics}, indent=2))
+        with open(args.output, "w") as f:
+            json.dump({"model": args.model, "benchmark": args.benchmark, "metrics": metrics,
+                       "records": [{"problem": p, "passed": bool(v[0]), "error_type": v[1]} for (p, _), v in zip(samples, verdicts)]}, f)
+        return
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
 
     from vllm import LLM, SamplingParams
@@ -204,6 +269,11 @@ def main():
     prompts = [tok.apply_chat_template(p["messages"], tokenize=False, add_generation_prompt=True, enable_thinking=True) for p in probs]
     outs = llm.generate(prompts, SamplingParams(n=args.n, seed=args.seed, **SAMPLING))
     samples = [(i, c.text) for i, o in enumerate(outs) for c in o.outputs]
+    with open(samples_file, "w") as f:   # keep the generations: the sandbox can then be rerun without the GPU
+        json.dump(samples, f)
+    if args.stage == "gen":
+        print(f"saved {len(samples)} samples to {samples_file}", flush=True)
+        return
 
     # 2) execution
     if args.benchmark == "humaneval_plus":
